@@ -67,6 +67,12 @@ app.include_router(products.router, prefix="/api/v1")
 app.include_router(orders.router, prefix="/api/v1")
 
 
+@app.get("/")
+@app.head("/")
+def root():
+    return {"status": "ok", "service": "orderflow-api"}
+
+
 @app.get("/health")
 def health_check():
     return {"status": "ok", "service": "fynd-order-console"}
