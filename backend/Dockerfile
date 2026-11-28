@@ -24,6 +24,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
+    DATABASE_URL="sqlite:////app/data/orderflow.db" \
     WORKERS=1
 
 # Create non-root user for security
@@ -37,7 +38,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appgroup app/ ./app/
 COPY --chown=appuser:appgroup static/ ./static/
 
-# Persistent directory for SQLite DB if used inside container
+# Writable data directory for SQLite persistence
 RUN mkdir -p /app/data && chown -R appuser:appgroup /app/data
 
 USER appuser

@@ -1,98 +1,132 @@
 # OrderFlow — Commerce Order Console
 
-A full-stack order management and fulfilment console built for store operations teams to create multi-item orders, track real-time inventory, search orders, and enforce strict fulfilment workflows.
+> Full-stack order management and fulfilment console for store operations teams—supporting live inventory tracking, atomic multi-item order placement, reference search, and a server-enforced fulfilment state machine.
 
 ---
 
-## Key Capabilities
+## Core Features
 
-- **Live Product Catalogue** — Browse active products with real-time stock levels, low-stock alerts, out-of-stock indicators, category filters, and a detailed product modal.
-- **Atomic Order Creation** — Add multiple products to an order bag, attach staff notes, and submit. Stock is validated and deducted atomically in a single transaction—if any item lacks stock, the entire order is rejected with zero partial changes.
-- **Order Search & Filtering** — Search orders by reference ID (with debounced input), filter by fulfilment status, and paginate through results.
-- **Server-Enforced Fulfilment Workflow** — Strict state machine (`Placed → Packed → Shipped`) with cancellation allowed only from `Placed` or `Packed`. Invalid or skipped transitions are rejected by the API (`422 Unprocessable Entity`).
-- **Idempotent Cancellation & Audit Timeline** — Cancelling an order restores stock to the catalogue exactly once (repeated cancel calls are safe no-ops) and records every transition in a timestamped status log.
-- **Operations Dashboard** — Live summary of order counts by status, total and daily revenue (excluding cancelled orders), and low-stock product alerts.
+- **Live Product Catalogue** — Browse active products with real-time stock levels, low-stock alerts (`≤ 2` units), out-of-stock states, category filters, and a full-bleed product detail modal.
+- **Atomic Order Placement** — Add multiple items to the order bag, attach staff notes, and submit. Stock is validated and deducted atomically in a single database transaction—if any item lacks stock, the entire order is rejected with zero partial deductions.
+- **Order Search & Filtering** — Search orders by reference ID (with debounced input), filter by status (`Placed`, `Packed`, `Shipped`, `Cancelled`), and paginate results.
+- **Server-Enforced Fulfilment State Machine** — Enforces `Placed → Packed → Shipped`, allowing cancellation only from `Placed` or `Packed`. Skipped or invalid transitions are rejected on the server (`422 Unprocessable Entity`).
+- **Idempotent Cancellation & Audit Log** — Cancelling an order restores stock exactly once (repeat cancel requests are safe no-ops) and records every status transition with timestamps.
+- **Operations Dashboard** — Real-time KPI summary for order counts by status, total and daily revenue (excluding cancelled orders), and low-stock product alerts.
 
 ---
 
-## Architecture Overview
+## System Architecture
 
 ```
-┌───────────────────────────┐         ┌──────────────────────────────┐
-│   Frontend (React + TS)   │  /api   │   Backend (FastAPI + Python) │
-│   Vite / Nginx (:80/5173) ├────────►│   Uvicorn (:8000)            │
-│   Zustand + React Query   │ /static │   SQLAlchemy 2.0 ORM         │
-└───────────────────────────┘         └──────────────┬───────────────┘
-                                                     │
-                                      ┌──────────────▼───────────────┐
-                                      │  SQLite (default, zero-cfg)  │
-                                      │  or PostgreSQL 16 (via env)  │
-                                      └──────────────────────────────┘
+┌─────────────────────────────┐         ┌──────────────────────────────┐
+│    Frontend (React + TS)    │  /api   │    Backend (FastAPI + Py)    │
+│    Vite / Nginx (:80/5173)  ├────────►│    Uvicorn (:8000)           │
+│    Zustand + React Query    │ /static │    SQLAlchemy 2.0 ORM        │
+└─────────────────────────────┘         └──────────────┬───────────────┘
+                                                       │
+                                        ┌──────────────▼───────────────┐
+                                        │  SQLite (default, zero-cfg)  │
+                                        │  or PostgreSQL 16 (via env)  │
+                                        └──────────────────────────────┘
 ```
 
 ### Tech Stack
 
-| Layer | Technology |
+| Layer | Stack |
 |---|---|
-| **Backend API** | FastAPI (Python 3.12), Pydantic v2, Uvicorn |
-| **Database & ORM** | SQLAlchemy 2.0, SQLite (default) / PostgreSQL 16 |
-| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS |
-| **State & Data Fetching** | Zustand (bag state), React Query (server cache & polling) |
-| **Testing** | Pytest, FastAPI TestClient, Coverage (`pytest-cov`) |
-| **CI/CD & Containers** | Multi-stage Dockerfiles, Nginx, GitHub Actions (`ci-cd.yml`) |
+| **Backend** | Python 3.12, FastAPI, SQLAlchemy 2.0, Pydantic v2, Uvicorn |
+| **Database** | SQLite (default persistent file) / PostgreSQL 16 (via `DATABASE_URL`) |
+| **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, Zustand, React Query, Axios |
+| **Testing** | Pytest, FastAPI `TestClient`, `pytest-cov` (`95.41%` coverage) |
+| **Deployment & CI** | Multi-stage Dockerfiles, Nginx, Docker Compose, GitHub Actions |
 
 ---
 
-## Quick Start (Local Development)
+## Getting Started
 
-### Prerequisites
-- **Python 3.12+**
-- **Node.js 20+** and **npm**
+### Option 1 — Local Development
 
-### 1. Start the Backend
+**Prerequisites:** Python 3.12+, Node.js 20+
 
+#### 1. Start the Backend
 ```bash
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 
-# Start the API server (creates SQLite DB and seeds products automatically)
+# Starts FastAPI, initializes SQLite (fynd_orders.db), and seeds 8 products
 uvicorn app.main:app --reload
 ```
+- API: `http://localhost:8000`
+- Swagger Docs: `http://localhost:8000/docs`
+- Health Check: `http://localhost:8000/health`
 
-- **API Base URL:** `http://localhost:8000`
-- **Interactive Swagger Docs:** `http://localhost:8000/docs`
-- **Health Check:** `http://localhost:8000/health`
-
-### 2. Start the Frontend
-
+#### 2. Start the Frontend
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
+- Web Console: `http://localhost:5173` *(Vite proxies `/api` and `/static` to `http://127.0.0.1:8000`)*
 
-- **Web Console:** `http://localhost:5173`
+---
 
-Vite automatically proxies `/api` and `/static` requests to `http://127.0.0.1:8000`.
+### Option 2 — Production Docker Compose
+
+**Prerequisites:** Docker + Docker Compose
+
+```bash
+docker compose up --build -d
+```
+- **Web Console (Nginx):** `http://localhost` (port `80`)
+- **Backend API:** `http://localhost:8000`
+- Persistent SQLite data is stored in the `orderflow_data` Docker volume (`/app/data/orderflow.db`).
+
+---
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `sqlite:///./fynd_orders.db` *(Docker: `sqlite:////app/data/orderflow.db`)* | Database connection string |
+| `WORKERS` | `1` | Uvicorn worker count (keep `1` for SQLite; increase for PostgreSQL) |
+
+### Switching to PostgreSQL
+1. Uncomment `psycopg2-binary` in `backend/requirements.txt`.
+2. Set `DATABASE_URL=postgresql://user:password@host:5432/dbname`.
 
 ---
 
 ## Seed Data
 
-On startup, `app/db/seed.py` idempotently seeds 8 products across 4 categories (`Electronics`, `Furniture`, `Home & Kitchen`, `Sports`) and serves their images from `backend/static/products/` at `/static/products/<filename>`:
+`app/db/seed.py` idempotently seeds 8 products on startup and serves their images from `backend/static/products/`:
 
-| SKU | Product | Initial Stock |
+| SKU | Product | Category | Stock |
+|---|---|---|---|
+| `ELEC-WNC-001` | Wireless Noise-Cancelling Headphones | Electronics | 15 |
+| `FURN-EOC-002` | Ergonomic Office Chair | Furniture | 8 |
+| `HOME-SSB-003` | Stainless Steel Water Bottle 1L | Home & Kitchen | 2 *(Low)* |
+| `ELEC-MKB-004` | Mechanical Keyboard TKL | Electronics | 5 |
+| `SPRT-YMP-005` | Yoga Mat Premium 6mm | Sports | 20 |
+| `ELEC-BPS-006` | Bluetooth Portable Speaker | Electronics | 0 *(Out of Stock)* |
+| `HOME-CPO-007` | Ceramic Pour-Over Coffee Set | Home & Kitchen | 12 |
+| `SPRT-RSP-008` | Running Shoes — Lightweight Pro | Sports | 1 *(Low)* |
+
+---
+
+## API Reference
+
+| Method | Endpoint | Description |
 |---|---|---|
-| `ELEC-WNC-001` | Wireless Noise-Cancelling Headphones | 15 |
-| `FURN-EOC-002` | Ergonomic Office Chair | 8 |
-| `HOME-SSB-003` | Stainless Steel Water Bottle 1L | 2 (Low Stock) |
-| `ELEC-MKB-004` | Mechanical Keyboard TKL | 5 |
-| `SPRT-YMP-005` | Yoga Mat Premium 6mm | 20 |
-| `ELEC-BPS-006` | Bluetooth Portable Speaker | 0 (Out of Stock) |
-| `HOME-CPO-007` | Ceramic Pour-Over Coffee Set | 12 |
-| `SPRT-RSP-008` | Running Shoes — Lightweight Pro | 1 (Low Stock) |
+| `GET` | `/health` | Service health check |
+| `GET` | `/api/v1/products/` | List active products with `in_stock` and `low_stock` flags |
+| `GET` | `/api/v1/products/{id}` | Retrieve a single product |
+| `POST` | `/api/v1/orders/` | Create an order with atomic stock validation & deduction |
+| `GET` | `/api/v1/orders/` | List orders (`search`, `status`, `page`, `page_size`) |
+| `GET` | `/api/v1/orders/{id}` | Get full order details, items, and status timeline |
+| `PATCH` | `/api/v1/orders/{id}/status` | Transition status (`packed`, `shipped`, `cancelled`) |
+| `GET` | `/api/v1/orders/stats/dashboard` | Dashboard counts, revenue, and low-stock summary |
 
 ---
 
@@ -105,29 +139,21 @@ cd backend
 PYTHONPATH=. .venv/bin/pytest tests/test_orders.py -v --cov=app --cov-report=term-missing
 ```
 
-- **22 automated tests** covering product flags, single & multi-item order placement, atomic insufficient-stock rejection, server-side state transitions, idempotent cancellation, reference search, status filtering, pagination, and dashboard stats.
-- **Total coverage:** `95.41%` (enforced at `>= 85%` in CI).
+- **22 tests passing** (`95.41%` coverage) covering order placement, atomic insufficient-stock rollback, server-side state transitions, idempotent cancellation, search/filter/pagination, and dashboard stats.
 
 ---
 
-## Production Containers & CI/CD
+## CI/CD Pipeline
 
-- **Backend Container** (`backend/Dockerfile`): Multi-stage Python 3.12-slim build running as a non-root user (`appuser`) with a `/health` check.
-- **Frontend Container** (`frontend/Dockerfile` + `frontend/nginx.conf`): Multi-stage Node 20 build served by Nginx 1.27 Alpine with gzip compression, SPA routing fallback, and `/api/` + `/static/` reverse proxying.
-- **GitHub Actions** (`.github/workflows/ci-cd.yml`):
-  1. `backend-ci`: Runs `pytest` with an `85%` coverage gate.
-  2. `frontend-ci`: Runs `tsc --noEmit` and `npm run build`.
-  3. `docker-build-push`: Builds both images, runs a live container smoke test against `/health` and `/api/v1/products/`, and publishes to GitHub Container Registry (`ghcr.io`) on `main`.
-
-### Switching to PostgreSQL
-1. Uncomment `psycopg2-binary` in `backend/requirements.txt`.
-2. Set `DATABASE_URL=postgresql://user:password@host:5432/dbname` in `backend/.env`.
+Configured in [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) on pushes to `main` / `develop` and pull requests to `main`:
+1. **Backend Tests** — Runs `pytest` with an `85%` minimum coverage gate.
+2. **Frontend Build** — Runs `tsc --noEmit` and `npm run build`.
+3. **Docker Build & Smoke Test** — Builds both production images and verifies `/health` and `/api/v1/products/` on a live backend container.
 
 ---
 
-## Developer Documentation
+## Documentation
 
-Detailed walkthroughs and plain-English codebase notes:
 - [Application Walkthrough](WALKTHROUGH.md)
 - [Backend Architecture & Code Notes](docs/BACKEND_NOTES.md)
 - [Frontend Architecture & Code Notes](docs/FRONTEND_NOTES.md)
