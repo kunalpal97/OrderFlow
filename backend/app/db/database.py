@@ -1,3 +1,4 @@
+
 """Database connection and session management."""
 import os
 from sqlalchemy import create_engine
@@ -8,11 +9,31 @@ DATABASE_URL = os.getenv(
     "sqlite:///./fynd_orders.db",
 )
 
-# SQLite needs check_same_thread=False; Postgres doesn't use connect_args
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+# Render PostgreSQL URLs may use postgres://.
+# SQLAlchemy expects postgresql://.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgres://", "postgresql://", 1
+    )
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# SQLite needs check_same_thread=False.
+connect_args = (
+    {"check_same_thread": False}
+    if DATABASE_URL.startswith("sqlite")
+    else {}
+)
+
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    connect_args=connect_args,
+)
+
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine,
+)
 
 
 class Base(DeclarativeBase):

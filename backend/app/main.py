@@ -35,13 +35,30 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+# CORS configuration
+default_origins = [
+    "http://localhost:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:5173",
+]
+
+cors_origins = os.getenv("CORS_ORIGINS", "")
+
+allowed_origins = default_origins + [
+    origin.strip().rstrip("/")
+    for origin in cors_origins.split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 app.mount("/static", StaticFiles(directory=str(STATIC_ROOT)), name="static")
 
