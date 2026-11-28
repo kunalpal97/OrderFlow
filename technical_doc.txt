@@ -1,0 +1,168 @@
+================================================================================
+ORDERFLOW — COMMERCE ORDER CONSOLE
+TECHNICAL DESIGN & ARCHITECTURE DOCUMENT
+================================================================================
+
+1. EXECUTIVE SUMMARY & PROBLEM STATEMENT
+--------------------------------------------------------------------------------
+A store operations team currently takes customer orders over the phone and
+tracks them manually in spreadsheets. This workflow causes critical operational
+failures:
+  1. Overselling / Unfulfillable Orders: Staff accept orders without real-time
+     visibility into stock, or two staff members sell the last remaining unit
+     simultaneously.
+  2. Partial Order Corruption: In multi-item orders, stock is sometimes reduced
+     for Item A even when Item B is out of stock.
+  3. Broken Fulfilment Tracking: Staff lose track of which orders are Placed,
+     Packed, Shipped, or Cancelled, and spreadsheets cannot enforce valid
+     status transitions.
+  4. Double-Counting on Cancellation: Manually adding stock back on cancel can
+     accidentally be done twice, inflating inventory.
+  5. Fragile Persistence & Concurrency: Spreadsheets lack transactional ACID
+     guarantees, audit trails, and structured search/filtering.
+
+OrderFlow solves these problems with a browser-based full-stack console backed
+by a transactional REST API and relational database.
+
+
+2. SYSTEM ARCHITECTURE
+--------------------------------------------------------------------------------
+  [ Browser: React 18 + TypeScript ]
+     ├── State: Zustand (Order Bag) + React Query (Server Cache & Polling)
+     ├── HTTP Client: Axios (/api/* & /static/* proxied via Vite or Nginx)
+     ▼
+  [ API Server: FastAPI + Uvicorn (Python 3.12) ]
+     ├── API Layer (app/api/products.py, app/api/orders.py)
+     ├── Service Layer (app/services/order_service.py)  <-- Business Rules
+     ├── Schema Layer (app/schemas/*.py)               <-- Pydantic v2 Validation
+     ├── ORM Layer (app/models/*.py)                   <-- SQLAlchemy 2.0
+     ▼
+  [ Database: SQLite (default: fynd_orders.db) / PostgreSQL 16 (via env) ]
+     ├── products
+     ├── orders
+     ├── order_items
+     └── order_status_logs
+
+
+3. WHY THIS STACK? (DESIGN TRADEOFFS)
+--------------------------------------------------------------------------------
+  * FastAPI over Flask/Django:
+    - Native Pydantic v2 validation catches bad payloads (e.g., qty <= 0, empty
+      cart) before hitting business logic.
+    - Automatic OpenAPI/Swagger documentation at /docs.
+    - Clean dependency injection (Depends(get_db)) makes database swapping in
+      tests effortless.
+
+  * SQLAlchemy 2.0 + SQLite (PostgreSQL-ready) over In-Memory Storage:
+    - In-memory dicts/lists lose all orders and stock on app restart.
+    - SQLite provides zero-config, file-based ACID persistence out of the box.
+    - Switching to PostgreSQL requires only setting DATABASE_URL and enabling
+      psycopg2-binary—no code rewrite needed.
+
+  * Service Layer Pattern (app/services/order_service.py):
+    - Keeps HTTP routing thin and isolates all transactional, stock, and state-
+      machine rules in one testable module.
+
+  * React + TypeScript + Zustand + React Query:
+    - TypeScript catches API contract mismatches at compile time.
+    - Zustand manages client-only bag state cleanly without boilerplate.
+    - React Query handles caching, background polling (10-15s), and automatic
+      cache invalidation after mutations.
+
+
+4. DATABASE SCHEMA & RELATIONSHIPS
+--------------------------------------------------------------------------------
+  * products
+    - id (PK), name, sku (unique, indexed), description, price (Numeric 10,2),
+      stock (Integer), image_url, category, is_active, created_at, updated_at
+    - Computed properties: in_stock (stock > 0), low_stock (0 < stock <= 2)
+
+  * orders
+    - id (PK), reference (unique, indexed, e.g. ORD-A1B2C3),
+      status (Enum: placed | packed | shipped | cancelled),
+      total (Numeric 12,2), notes, created_at, updated_at
+
+  * order_items
+    - id (PK), order_id (FK -> orders.id, CASCADE), product_id (FK -> products.id),
+      quantity, unit_price, subtotal
+
+  * order_status_logs
+    - id (PK), order_id (FK -> orders.id, CASCADE), from_status, to_status,
+      note, changed_at
+    - Provides a full chronological audit trail for every order.
+
+
+5. HOW CORE REQUIREMENTS & EDGE CASES ARE HANDLED
+--------------------------------------------------------------------------------
+  A. Atomic Multi-Item Order Creation & Zero Overselling
+     1. Reject duplicate product IDs in the same payload (422).
+     2. Validate all requested items before modifying any row; if any item has
+        insufficient stock, return 422 with a detailed list of shortages and
+        leave all stock untouched.
+     3. Deduct stock using an atomic conditional SQL UPDATE:
+          UPDATE products SET stock = stock - :qty
+          WHERE id = :id AND stock >= :qty
+        If rowcount != 1 (concurrent modification), call db.rollback() and return
+        409 Conflict. Either the entire order commits, or nothing changes.
+
+  B. Server-Side Fulfilment State Machine
+     Allowed transitions defined in app/models/order.py:
+       Placed  --> Packed, Cancelled
+       Packed  --> Shipped, Cancelled
+       Shipped --> (terminal)
+       Cancelled --> (terminal)
+     Even if a client bypasses the UI and calls PATCH /api/v1/orders/{id}/status
+     directly (e.g., Placed -> Shipped), the server rejects it with 422.
+
+  C. Idempotent Cancellation (Exactly-Once Stock Restoration)
+     If an order is already in the requested status (e.g., Cancelled -> Cancelled),
+     update_order_status returns 200 OK immediately without touching product stock.
+     Stock is restored strictly once when transitioning from Placed/Packed to
+     Cancelled.
+
+  D. Static Product Images & Frontend Modal UX
+     - Images are stored in backend/static/products/ and served via FastAPI
+       StaticFiles at /static. Vite (dev) and Nginx (prod) proxy /static to :8000.
+     - ProductDetailModal uses React createPortal(..., document.body) so CSS
+       transform animations on parent containers never clip or misalign fixed
+       modals. ProductImage falls back cleanly to a placeholder on missing files.
+
+
+6. API ENDPOINTS
+--------------------------------------------------------------------------------
+  GET    /health                          Health check
+  GET    /api/v1/products/                List active products with stock flags
+  GET    /api/v1/products/{id}            Get single product details
+  POST   /api/v1/orders/                  Create order (atomic stock deduction)
+  GET    /api/v1/orders/                  Search (reference), filter (status), paginate
+  GET    /api/v1/orders/{id}              Order detail + items + status_logs
+  PATCH  /api/v1/orders/{id}/status       Update fulfilment status (state machine)
+  GET    /api/v1/orders/stats/dashboard   Order counts, revenue, low-stock count
+
+
+7. AUTOMATED TESTING & QUALITY GATES
+--------------------------------------------------------------------------------
+  * Test Suite: backend/tests/test_orders.py (22 tests, 95.41% coverage)
+  * Isolation: tests/conftest.py uses an in-memory SQLite database with
+    dependency_overrides[get_db] so tests run fast and leave production DB clean.
+  * Covered Scenarios:
+    - Single & multi-item order placement and stock deduction
+    - Multi-item insufficient stock rejection (all stock unchanged, no order created)
+    - Invalid/skipped state transitions (Placed->Shipped, Shipped->Placed, etc.)
+    - Idempotent cancellation (repeat cancel does not double-restore stock)
+    - Reference search (including whitespace trimming), status filter, pagination
+    - Dashboard revenue (cancelled orders excluded)
+
+
+8. CONTAINERIZATION & CI/CD
+--------------------------------------------------------------------------------
+  * backend/Dockerfile: Multi-stage Python 3.12-slim build, non-root appuser,
+    writable /app/data SQLite volume, built-in /health HEALTHCHECK.
+  * frontend/Dockerfile + nginx.conf: Multi-stage Node 20 build -> Nginx 1.27
+    Alpine serving static bundle with gzip, SPA fallback, and /api + /static proxy.
+  * .github/workflows/ci-cd.yml:
+    1. backend-ci: pytest with >= 85% coverage gate.
+    2. frontend-ci: TypeScript check (tsc --noEmit) + Vite production build.
+    3. docker-verify: Builds both Docker images and runs a live container smoke
+       test against /health and /api/v1/products/.
+================================================================================
