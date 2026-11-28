@@ -216,8 +216,9 @@ def list_orders(
 
 
 def get_dashboard_stats(db: Session) -> DashboardStats:
-    today = datetime.date.today()
-    today_str = today.isoformat()
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    start_of_day = datetime.datetime.combine(today, datetime.time.min, tzinfo=datetime.timezone.utc)
+    end_of_day = start_of_day + datetime.timedelta(days=1)
 
     counts = db.execute(
         select(Order.status, func.count(Order.id))
@@ -230,18 +231,22 @@ def get_dashboard_stats(db: Session) -> DashboardStats:
         .where(Order.status != OrderStatus.CANCELLED)
     ).scalar_one()
 
-    # SQLite-compatible date filter using strftime
+    # Portable range filter (works identically on SQLite and PostgreSQL)
     today_revenue = db.execute(
         select(func.coalesce(func.sum(Order.total), 0))
         .where(
             Order.status != OrderStatus.CANCELLED,
-            func.date(Order.created_at) == today_str,
+            Order.created_at >= start_of_day,
+            Order.created_at < end_of_day,
         )
     ).scalar_one()
 
     today_orders = db.execute(
         select(func.count(Order.id))
-        .where(func.date(Order.created_at) == today_str)
+        .where(
+            Order.created_at >= start_of_day,
+            Order.created_at < end_of_day,
+        )
     ).scalar_one()
 
     low_stock = db.execute(

@@ -17,7 +17,11 @@
 
 ## System Architecture
 
-```
+
+[alt text](image.png)
+
+
+<!-- ```
 ┌─────────────────────────────┐         ┌──────────────────────────────┐
 │    Frontend (React + TS)    │  /api   │    Backend (FastAPI + Py)    │
 │    Vite / Nginx (:80/5173)  ├────────►│    Uvicorn (:8000)           │
@@ -28,7 +32,7 @@
                                         │  SQLite (default, zero-cfg)  │
                                         │  or PostgreSQL 16 (via env)  │
                                         └──────────────────────────────┘
-```
+``` -->
 
 ### Tech Stack
 
