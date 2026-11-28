@@ -1,0 +1,11 @@
+.git/
+__pycache__/
+*.pyc
+htmlcov/
+node_modules/
+frontend/dist/
+*.egg-info/
+.venv/
+*.db
+.pytest_cache/
+coverage.xml
